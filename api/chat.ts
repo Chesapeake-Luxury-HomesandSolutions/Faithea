@@ -133,7 +133,7 @@ export async function POST(req: Request): Promise<Response> {
     },
     stopWhen: isStepCount(5),
     maxOutputTokens: 1600,
-    temperature: 0.5,
+    // no temperature: Claude Sonnet 5 does not accept one, and AI Gateway turns it down
   });
 
   return result.toUIMessageStreamResponse({
