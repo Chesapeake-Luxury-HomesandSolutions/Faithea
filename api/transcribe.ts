@@ -7,7 +7,7 @@ import { gateway } from '@ai-sdk/gateway';
 const MODEL = process.env.FAITHEA_TRANSCRIBE_MODEL || 'openai/gpt-4o-mini-transcribe';
 const MAX_BYTES = 4 * 1024 * 1024; // about two minutes of compressed audio
 const VOCAB =
-  'A question for an AI cosmetologist about hair, color, skin, nails, makeup or salon licensing. ' +
+  'A question for Faithea, an AI cosmetologist, about hair, color, skin, nails, makeup or salon licensing. ' +
   'Terms: balayage, ombre, highlights, lowlights, keratin, Olaplex, bond builder, toner, gloss, developer, ' +
   'relaxer, silk press, locs, braids, twist-out, wash-and-go, perm, microblading, lash lift, dermaplaning, ' +
   'acrylics, gel polish, dip powder, esthetician, barber, state board, Milady, NIC exam.';
