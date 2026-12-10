@@ -4,13 +4,30 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/chat.ts": { "maxDuration": 60 },
-    "api/health.ts": { "maxDuration": 20 }
+    "api/chat.ts": {
+      "maxDuration": 60
+    },
+    "api/health.ts": {
+      "maxDuration": 20
+    },
+    "api/voicelab.ts": {
+      "maxDuration": 30
+    }
   },
   "headers": [
     {
       "source": "/faithea/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "voicelab": false
+    }
+  }
 }
