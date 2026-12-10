@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Pick Faithea's voice</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0c0c0c; color: #d7e2ea; font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    main { max-width: 560px; margin: 0 auto; padding: 28px 18px 48px; }
+    h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: .02em; color: #fff; }
+    p.lead { margin: 0 0 22px; color: #d7e2eacc; }
+    .card { display: flex; align-items: center; gap: 14px; padding: 14px; margin: 10px 0; border: 1px solid #d7e2ea22; border-radius: 18px; background: #ffffff08; }
+    .num { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff;
+           background: linear-gradient(123deg, #b600a8 20%, #7621b0 70%, #be4c00 100%); }
+    .info { flex: 1; min-width: 0; }
+    .name { font-weight: 600; color: #fff; }
+    .why { font-size: 13px; color: #d7e2ea99; }
+    button { flex: none; min-width: 86px; padding: 10px 14px; border: 0; border-radius: 999px; font: inherit; font-weight: 600; color: #000; background: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    .note { margin-top: 22px; font-size: 14px; color: #d7e2ea99; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Pick Faithea's voice</h1>
+  <p class="lead">Each voice reads the same two sentences. Compare them with her real recording, then tell Claude the number that sounds most like her.</p>
+  <div id="list"></div>
+  <p class="note">Each play costs a fraction of a cent of AI credit. This page is temporary and will be removed once her voice is chosen.</p>
+</main>
+<script>
+  const VOICES = [
+    ['mai-harper', 'Closest overall match. Now in use.'],
+    ['gemini-autonoe-warm', 'Second closest overall. Warm, expressive delivery.'],
+    ['gemini-despina-warm', 'Smooth and warm.'],
+    ['gemini-kore', 'Closest in tone after the first two.'],
+    ['gemini-erinome-warm', 'Very expressive, wide pitch range like hers.'],
+    ['gemini-sulafat-warm', 'Closest in pitch: the highest and liveliest voice.'],
+  ];
+  const list = document.getElementById('list');
+  const audio = new Audio();
+  let playing = null;
+  VOICES.forEach(([id, why], i) => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="num">${i + 1}</div><div class="info"><div class="name">Voice ${i + 1}</div><div class="why">${why}</div></div><button type="button">Play</button>`;
+    const btn = card.querySelector('button');
+    btn.onclick = async () => {
+      if (playing === btn) { audio.pause(); btn.textContent = 'Play'; playing = null; return; }
+      document.querySelectorAll('button').forEach((b) => { b.disabled = true; if (b !== btn) b.textContent = 'Play'; });
+      btn.textContent = 'Loading…';
+      audio.pause();
+      audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+      audio.play().catch(() => {});
+      try {
+        let r = await fetch('/api/voicelab?c=' + id);
+        for (let tries = 0; r.status === 429 && tries < 5; tries++) { await new Promise((ok) => setTimeout(ok, 1500)); r = await fetch('/api/voicelab?c=' + id); }
+        if (!r.ok) throw new Error('status ' + r.status);
+        const url = URL.createObjectURL(await r.blob());
+        audio.src = url;
+        audio.onended = () => { btn.textContent = 'Play'; playing = null; URL.revokeObjectURL(url); };
+        await audio.play();
+        btn.textContent = 'Stop';
+        playing = btn;
+      } catch (e) {
+        btn.textContent = 'Try again';
+      } finally {
+        document.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      }
+    };
+    list.appendChild(card);
+  });
+</script>
+</body>
+</html>

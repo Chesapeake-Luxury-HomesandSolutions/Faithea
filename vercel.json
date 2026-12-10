@@ -8,10 +8,16 @@
       "maxDuration": 60
     },
     "api/health.ts": {
-      "maxDuration": 20
+      "maxDuration": 30
     },
     "api/voicelab.ts": {
       "maxDuration": 60
+    },
+    "api/speak.ts": {
+      "maxDuration": 30
+    },
+    "api/transcribe.ts": {
+      "maxDuration": 30
     }
   },
   "headers": [

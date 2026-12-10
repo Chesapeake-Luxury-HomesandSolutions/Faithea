@@ -9,6 +9,7 @@ A full-stack web app: a landing page with Faithea's living portrait and a chat w
 | Page | `src/` | React 18 + TypeScript + Tailwind 3 + Framer Motion + Lucide. Hero with the living portrait, style-idea marquee, about, expertise, resources (state boards, safety, price calculator, study tools) and the chat panel. |
 | Living portrait | `src/portrait/engine.js`, `public/faithea/` | WebGL "soft sheet" engine. Shows one picture of Faithea at a time; eyes follow the cursor, she blinks, her skin stretches when pulled, and tapping her hair or a swatch changes its colour while her eyes keep following. |
 | Chat API | `api/chat.ts` | Vercel Function. Streams Claude's answers through Vercel AI Gateway, with Perplexity web search for laws and anything current. Accepts photos (resized in the browser). |
+| Voice | `api/speak.ts`, `api/transcribe.ts`, `src/lib/voice.ts` | Visitors tap the mic to ask out loud; Faithea answers out loud, sentence by sentence as her answer arrives. Every answer also has a Listen button. |
 | Health check | `api/health.ts` | `/api/health` shows status; `/api/health?ping=1` makes one tiny AI call to prove the connection. |
 
 ## Run it on Vercel (recommended)
@@ -49,6 +50,13 @@ Each name needs two square WebP files with a transparent background, `public/fai
 ### Hair colour
 
 `hairmask.webp` (in both sizes) marks where her hair is. The shader paints a new colour onto those pixels, so her eyes keep following the pointer in every colour. Visitors change it by tapping her hair or the swatches under her portrait. The colours are `HAIR_COLORS` at the top of `src/portrait/engine.js`: `lo` is the colour of the darkest strands, `hi` the brightest, `lift` lightens the middle tones. Add, remove or reorder entries there and the swatches follow.
+
+## Voice
+
+- Speaking: `microsoft/mai-voice-2.1-flash`, voice `en-US-Harper`, about $15 per million characters (roughly 2 cents for a typical answer). Change it with the `FAITHEA_VOICE_MODEL`, `FAITHEA_VOICE` and (for voices that take one) `FAITHEA_VOICE_STYLE` environment variables.
+- Listening: `openai/gpt-4o-mini-transcribe`, a small fraction of a cent per question. Change it with `FAITHEA_TRANSCRIBE_MODEL`.
+- Voice is only used when a visitor taps the mic or Listen. Limits per visitor: 45 voice pieces a minute and 800 a day; 20 spoken questions a minute and 300 a day.
+- `/api/health?ping=voice` makes her say a sentence and writes it back down, to prove both work.
 
 ## Notes
 

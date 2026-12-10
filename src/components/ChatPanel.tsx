@@ -4,9 +4,18 @@ import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowUp, ImagePlus, MapPin, RotateCcw, Search, Square, X, ExternalLink } from 'lucide-react';
+import { ArrowUp, ImagePlus, Loader2, MapPin, Mic, RotateCcw, Search, Square, Volume2, X, ExternalLink } from 'lucide-react';
 import { onOpenChat } from '../lib/chatBus';
 import { STATES, savedState, saveState } from '../lib/states';
+import { Recorder, Speaker, canRecord, speechPieces, speechText, transcribeAudio, type RecordingResult } from '../lib/voice';
+
+function micError(e: unknown): string {
+  const name = (e as { name?: string })?.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Your microphone is blocked. Allow it for this site in your browser settings, then tap the mic again.';
+  if (name === 'NotFoundError') return 'I could not find a microphone on this device.';
+  return 'Your microphone could not start. Please try again.';
+}
+const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
 
 const STORE = 'faithea-chat-v1';
 
@@ -156,16 +165,109 @@ export default function ChatPanel() {
   const { messages, sendMessage, status, stop, error, setMessages, clearError, regenerate } = useChat({ id: 'faithea', messages: initial, transport });
   const busy = status === 'submitted' || status === 'streaming';
 
-  const send = (text: string, withFiles: FileUIPart[] = []) => {
+  // voice: her spoken answers, and the visitor's microphone
+  const speaker = useMemo(() => new Speaker(), []);
+  const recorder = useRef<Recorder | null>(null);
+  const [voice, setVoice] = useState<'idle' | 'listening' | 'hearing'>('idle');
+  const [level, setLevel] = useState(0);
+  const [voiceNote, setVoiceNote] = useState('');
+  const [speaking, setSpeaking] = useState<string | null>(null);
+  const micOk = useMemo(() => canRecord(), []);
+  // after a spoken question, she answers out loud: sentences are spoken as they arrive
+  const talkBack = useRef<{ id: string | null; said: number } | null>(null);
+  useEffect(() => speaker.onChange((s) => setSpeaking(s.playing ? s.id : null)), [speaker]);
+
+  const send = (text: string, withFiles: FileUIPart[] = [], byVoice = false) => {
     const t = text.trim();
     if ((!t && !withFiles.length) || busy) return;
     clearError();
+    speaker.stop();
+    talkBack.current = byVoice ? { id: null, said: 0 } : null;
     const body = { state: stateCode || undefined };
     if (withFiles.length) sendMessage({ text: t || 'What do you think?', files: withFiles }, { body });
     else sendMessage({ text: t }, { body });
     setInput('');
     setFiles([]);
   };
+
+  const listen = async () => {
+    if (voice === 'listening') { recorder.current?.stop(); return; }
+    if (voice !== 'idle' || busy) return;
+    setVoiceNote('');
+    speaker.stop();
+    speaker.unlock();
+    const r = new Recorder();
+    r.onLevel = setLevel;
+    recorder.current = r;
+    let done: Promise<RecordingResult | null>;
+    try {
+      ({ done } = await r.start());
+    } catch (e) {
+      recorder.current = null;
+      setVoiceNote(micError(e));
+      return;
+    }
+    setVoice('listening');
+    const result = await done;
+    recorder.current = null;
+    if (!result) { setVoice('idle'); return; }
+    if (!result.spoke) { setVoice('idle'); setVoiceNote("I didn't hear anything. Tap the mic and ask me again."); return; }
+    setVoice('hearing');
+    try {
+      const text = await transcribeAudio(result.blob);
+      setVoice('idle');
+      if (!text) { setVoiceNote("I didn't catch that. Tap the mic and try again."); return; }
+      send(text, files, true);
+    } catch (e) {
+      setVoice('idle');
+      setVoiceNote((e as Error).message);
+    }
+  };
+
+  const toggleSpeak = (id: string, text: string) => {
+    if (speaking === id) { speaker.stop(); talkBack.current = null; return; }
+    talkBack.current = null;
+    speaker.unlock();
+    speaker.start(id, speechPieces(speechText(text)));
+  };
+
+  useEffect(() => {
+    const tb = talkBack.current;
+    const lastMsg = messages[messages.length - 1];
+    if (!tb || !lastMsg || lastMsg.role !== 'assistant' || status === 'submitted') return;
+    const full = speechText(textOf(lastMsg));
+    const streaming = status === 'streaming';
+    let upto = full.length;
+    if (streaming) {
+      const m = full.slice(tb.said).match(/^[\s\S]*[.!?\x3a](?=\s)/);
+      upto = m ? tb.said + m[0].length : tb.said;
+    }
+    if (upto > tb.said) {
+      const pieces = speechPieces(full.slice(tb.said, upto), tb.said === 0 ? 170 : 320);
+      if (tb.id !== lastMsg.id) { tb.id = lastMsg.id; speaker.start(lastMsg.id, pieces, streaming); }
+      else speaker.add(lastMsg.id, pieces, streaming);
+      tb.said = upto;
+    }
+    if (!streaming) {
+      if (tb.id) speaker.finish(tb.id);
+      talkBack.current = null;
+    }
+  }, [messages, status, speaker]);
+
+  useEffect(() => {
+    if (open) return;
+    speaker.stop();
+    recorder.current?.cancel();
+    recorder.current = null;
+    setVoice('idle');
+    setVoiceNote('');
+  }, [open, speaker]);
+
+  useEffect(() => {
+    if (!voiceNote) return;
+    const t = setTimeout(() => setVoiceNote(''), 7000);
+    return () => clearTimeout(t);
+  }, [voiceNote]);
 
   // open from anywhere on the page, optionally with a question
   useEffect(
@@ -251,6 +353,8 @@ export default function ChatPanel() {
 
   const newChat = () => {
     if (busy) stop();
+    speaker.stop();
+    talkBack.current = null;
     setMessages([]);
     clearError();
     try { localStorage.removeItem(STORE); } catch { /* ignore */ }
@@ -308,7 +412,9 @@ export default function ChatPanel() {
                 <img src="/faithea/640/rest.webp" alt="" className="h-11 w-11 rounded-full bg-[#1b1b1f] object-cover" style={{ objectPosition: '50% 35%' }} />
                 <div className="min-w-0 flex-1">
                   <div className="text-lg font-semibold uppercase leading-none tracking-wide text-white">Faithea</div>
-                  <div className="mt-1 text-xs text-[#D7E2EA]/60">{busy ? 'Thinking…' : 'AI cosmetologist'}</div>
+                  <div className="mt-1 text-xs text-[#D7E2EA]/60">
+                    {voice === 'listening' ? 'Listening…' : voice === 'hearing' ? 'Listening…' : speaking ? 'Speaking…' : busy ? 'Thinking…' : 'AI cosmetologist'}
+                  </div>
                 </div>
                 {messages.length > 0 && (
                   <button type="button" onClick={newChat} className="rounded-full p-2 text-[#D7E2EA]/70 hover:bg-white/5 hover:text-white" aria-label="New chat" title="New chat">
@@ -328,6 +434,11 @@ export default function ChatPanel() {
                       <p className="mt-3 font-light leading-relaxed text-[#D7E2EA]/80">
                         Ask me anything about hair, color, skin, nails, makeup, sanitation, licensing or running your chair. Add a photo if you want my eyes on it.
                       </p>
+                      {micOk && (
+                        <p className="mt-2 flex items-center gap-2 text-sm text-[#D7E2EA]/60">
+                          <Mic size={15} /> Tap the mic to ask out loud, and I&apos;ll answer out loud too.
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {SUGGESTIONS.map((s) => (
@@ -357,6 +468,8 @@ export default function ChatPanel() {
                         </div>
                       );
                     }
+                    const said = textOf(m).trim();
+                    const live = busy && m.id === last?.id;
                     return (
                       <div key={m.id} className="flex flex-col items-start">
                         <div className="max-w-full rounded-3xl rounded-bl-md bg-white/[0.04] px-4 py-3 text-[15px] leading-relaxed text-[#D7E2EA]">
@@ -379,6 +492,25 @@ export default function ChatPanel() {
                             </div>
                           )}
                         </div>
+                        {said && (!live || speaking === m.id) && (
+                          <button
+                            type="button"
+                            onClick={() => toggleSpeak(m.id, said)}
+                            className="ml-1 mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-[#D7E2EA]/60 hover:bg-white/5 hover:text-white"
+                            aria-label={speaking === m.id ? 'Stop Faithea speaking' : 'Hear Faithea say this'}
+                          >
+                            {speaking === m.id ? (
+                              <>
+                                <Square size={10} fill="currentColor" /> Stop
+                                <span className="speaking-bars" aria-hidden="true"><i /><i /><i /></span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 size={14} /> Listen
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -403,6 +535,11 @@ export default function ChatPanel() {
               </div>
 
               <div className="border-t border-[#D7E2EA]/10 px-3 pb-3 pt-2.5">
+                {voiceNote && (
+                  <div className="mb-2 rounded-2xl border border-[#BE4C00]/30 bg-[#BE4C00]/10 px-3 py-2 text-xs text-[#ffd7c2]" role="status">
+                    {voiceNote}
+                  </div>
+                )}
                 {files.length > 0 && (
                   <div className="mb-2 flex gap-2 px-1">
                     {files.map((f, i) => (
@@ -426,15 +563,45 @@ export default function ChatPanel() {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={onKeyDown}
-                    placeholder={files.length ? 'Ask about your photo…' : 'Ask Faithea anything…'}
+                    placeholder={
+                      voice === 'listening' ? 'Listening… tap ■ to finish' : voice === 'hearing' ? 'Writing down what you said…' : files.length ? 'Ask about your photo…' : 'Ask Faithea anything…'
+                    }
+                    readOnly={voice !== 'idle'}
                     className="max-h-[140px] min-h-[40px] flex-1 resize-none bg-transparent px-1 py-2.5 text-[16px] leading-snug text-white placeholder:text-[#D7E2EA]/40 focus:outline-none"
                     aria-label="Your question"
                   />
+                  {micOk && !input.trim() && !busy && (
+                    <button
+                      type="button"
+                      onClick={listen}
+                      disabled={voice === 'hearing'}
+                      className={`relative flex h-10 w-10 flex-none items-center justify-center rounded-full disabled:opacity-60 ${
+                        voice === 'listening' ? 'bg-[#e0245e] text-white' : 'text-[#D7E2EA]/80 hover:bg-white/5 hover:text-white'
+                      }`}
+                      aria-label={voice === 'listening' ? 'Stop listening' : 'Ask out loud'}
+                      title={voice === 'listening' ? 'Stop listening' : 'Ask out loud'}
+                    >
+                      {voice === 'listening' && (
+                        <span
+                          className="absolute inset-0 rounded-full bg-[#e0245e]/45"
+                          style={{ transform: `scale(${1 + level * 0.7})`, transition: 'transform 90ms linear' }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      {voice === 'hearing' ? (
+                        <Loader2 size={19} className="relative animate-spin" />
+                      ) : voice === 'listening' ? (
+                        <Square size={14} fill="currentColor" className="relative" />
+                      ) : (
+                        <Mic size={20} className="relative" />
+                      )}
+                    </button>
+                  )}
                   {busy ? (
                     <button type="button" onClick={() => stop()} className="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-white text-black" aria-label="Stop">
                       <Square size={14} fill="currentColor" />
                     </button>
-                  ) : (
+                  ) : input.trim() || files.length || !micOk ? (
                     <button
                       type="button"
                       onClick={() => send(input, files)}
@@ -445,7 +612,7 @@ export default function ChatPanel() {
                     >
                       <ArrowUp size={20} />
                     </button>
-                  )}
+                  ) : null}
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-3 px-2">
                   <label className="flex items-center gap-1 text-xs text-[#D7E2EA]/60">

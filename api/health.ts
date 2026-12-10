@@ -1,14 +1,18 @@
-import { generateText, isStepCount } from 'ai';
+import { experimental_generateSpeech as generateSpeech, experimental_transcribe as transcribe, generateText, isStepCount } from 'ai';
 import { gateway } from '@ai-sdk/gateway';
 
 // Status checks.
 //   /api/health             the app is up, which model it uses, and how it signs in to AI Gateway
 //   /api/health?ping=1      one tiny AI call (a fraction of a cent) to prove the AI connection works
 //   /api/health?ping=chat   one question with the same model, settings and web search as the chat (1-3 cents)
+//   /api/health?ping=voice  her voice says a sentence, and the transcriber writes it back down (a fraction of a cent)
 // Each result is reused for 10 seconds, so checking again right away costs nothing.
 // Errors are shown in full, so a failed check says what to fix.
 
 const MODEL = process.env.FAITHEA_MODEL || 'anthropic/claude-sonnet-5';
+const VOICE_MODEL = process.env.FAITHEA_VOICE_MODEL || 'microsoft/mai-voice-2.1-flash';
+const VOICE = process.env.FAITHEA_VOICE || 'en-US-Harper';
+const HEAR_MODEL = process.env.FAITHEA_TRANSCRIBE_MODEL || 'openai/gpt-4o-mini-transcribe';
 const recent: Record<string, { at: number; status: number; body: Record<string, unknown> }> = {};
 
 function authMethod(req: Request): string {
@@ -29,8 +33,13 @@ function describe(error: unknown): Record<string, unknown> {
   };
 }
 
-async function check(kind: 'ping' | 'chat'): Promise<{ status: number; body: Record<string, unknown> }> {
+async function check(kind: 'ping' | 'chat' | 'voice'): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
+    if (kind === 'voice') {
+      const spoken = await generateSpeech({ model: gateway.speech(VOICE_MODEL), text: "Hi, I'm Faithea. Ask me anything about hair.", voice: VOICE, outputFormat: 'mp3' });
+      const heard = await transcribe({ model: gateway.transcription(HEAR_MODEL), audio: spoken.audio.uint8Array });
+      return { status: 200, body: { ok: true, check: 'voice', voice: `${VOICE_MODEL} ${VOICE}`, transcriber: HEAR_MODEL, bytes: spoken.audio.uint8Array.length, type: spoken.audio.mediaType, heard: heard.text.trim() } };
+    }
     if (kind === 'ping') {
       const { text } = await generateText({ model: gateway(MODEL), prompt: 'Reply with exactly one word: ready', maxOutputTokens: 8 });
       return { status: 200, body: { ok: true, check: 'ping', model: MODEL, reply: text.trim() } };
@@ -55,10 +64,10 @@ async function check(kind: 'ping' | 'chat'): Promise<{ status: number; body: Rec
 
 export async function GET(req: Request): Promise<Response> {
   const ping = new URL(req.url).searchParams.get('ping');
-  if (ping !== '1' && ping !== 'chat') {
+  if (ping !== '1' && ping !== 'chat' && ping !== 'voice') {
     return Response.json({ ok: true, app: 'faithea', model: MODEL, auth: authMethod(req) });
   }
-  const kind = ping === 'chat' ? 'chat' : 'ping';
+  const kind = ping === 'chat' ? 'chat' : ping === 'voice' ? 'voice' : 'ping';
   const last = recent[kind];
   if (last && Date.now() - last.at < 10_000) {
     return Response.json({ ...last.body, reused: true }, { status: last.status });
