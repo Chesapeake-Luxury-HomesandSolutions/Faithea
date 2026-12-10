@@ -48,7 +48,8 @@ async function check(kind: 'ping' | 'chat'): Promise<{ status: number; body: Rec
     const searched = result.steps.some((s) => s.toolCalls.length > 0);
     return { status: 200, body: { ok: true, check: 'chat', model: MODEL, searched, reply: result.text.trim().slice(0, 300) } };
   } catch (error) {
-    return { status: 500, body: { ok: false, check: kind, model: MODEL, error: describe(error) } };
+    // 200 with ok:false, so any browser or link checker shows the error text
+    return { status: 200, body: { ok: false, check: kind, model: MODEL, error: describe(error) } };
   }
 }
 
